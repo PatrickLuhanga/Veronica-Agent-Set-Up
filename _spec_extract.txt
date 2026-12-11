@@ -1,0 +1,282 @@
+VERONICA
+AI Desktop Assistant
+Project Implementation Specification
+Project Name
+Veronica — AI Desktop Assistant
+Category
+Advanced AI (ARM Lab Project)
+AI Backend
+Ollama (local) — qwen2.5-coder:7b / deepseek-r1:7b
+Platform
+Windows 11
+Language
+Python 3.11+
+IDE
+Cursor / VS Code / AntiGravity
+Status
+Prototype — Friday presentation build
+1. Project Overview
+Veronica is a local AI desktop assistant that runs entirely on your machine using Ollama. She understands natural language commands and can interact with your file system, launch applications, analyze storage, and manage running processes — similar to JARVIS from Iron Man, but private, offline, and yours.
+The architecture follows an agent-tool loop: your message goes to the AI model, the model decides which Python function (tool) to call, the function executes on your real system, and the result is returned to the model to generate a natural language response back to you.
+You  →  Veronica (Ollama)  →  Tool Call  →  System  →  Result  →  You
+2. Tech Stack
+Runtime
+Python 3.11+
+AI Engine
+Ollama (already installed)
+Primary Model
+qwen2.5-coder:7b (tool calling, structured output)
+Secondary Model
+deepseek-r1:7b (reasoning, conversational)
+Terminal UI
+rich (pretty output, panels, tables)
+System Access
+psutil (RAM, CPU, disk, processes)
+App Launching
+subprocess + os.startfile (Windows)
+Web UI (later)
+Flask + HTML/CSS
+Voice (later)
+speechrecognition + pyaudio
+Installation
+# 1. Create and activate virtual environment
+python -m venv venv
+venv\Scripts\activate
+# 2. Install all dependencies
+pip install ollama rich psutil flask speechrecognition pyaudio
+# 3. Make sure Ollama is running with both models
+ollama pull qwen2.5-coder:7b
+ollama pull deepseek-r1:7b
+ollama serve
+3. Folder Structure
+veronica/
+├── main.py              ← Entry point. Starts the loop.
+├── agent.py             ← Brain. Sends messages to Ollama, handles tool calls.
+├── config.py            ← All settings, paths, model names.
+├── requirements.txt     ← pip dependencies.
+├── README.md            ← How to run Veronica.
+└── tools/
+    ├── __init__.py      ← Empty. Makes tools/ a Python module.
+    ├── files.py         ← File search, open, list, delete.
+    ├── apps.py          ← App launching.
+    └── system.py        ← Storage analysis, RAM, processes.
+Create this exact structure before writing any code. In your terminal inside the veronica/ folder:
+mkdir tools
+type nul > main.py
+type nul > agent.py
+type nul > config.py
+type nul > requirements.txt
+type nul > README.md
+type nul > tools\__init__.py
+type nul > tools\files.py
+type nul > tools\apps.py
+type nul > tools\system.py
+4. File-by-File Specification
+Each file below has a precise responsibility. Do not mix concerns between files — if a function touches the file system it belongs in files.py, not agent.py. This keeps the code clean and easy to extend.
+4.1  config.py
+Central settings file. Every other file imports from here. Never hardcode paths or model names elsewhere.
+Must contain:
+MODEL_PRIMARY = "qwen2.5-coder:7b"
+MODEL_SECONDARY = "deepseek-r1:7b"
+HOME_DIR = path to your Windows user folder (e.g. C:/Users/YourName)
+SCAN_DIRS = list of directories Veronica is allowed to search
+APP_MAP = dictionary mapping friendly names to executable paths
+SAFE_DELETE = True  ← always confirm before deleting
+4.2  main.py
+Entry point only. Prints a welcome banner, then runs an infinite loop that reads your input, passes it to agent.py, and prints the response. Nothing else lives here.
+Must contain:
+A welcome message printed with rich (e.g. Panel with Veronica's name)
+while True loop reading input()
+Calls agent.run(user_input) and prints the result
+Handles KeyboardInterrupt gracefully (Ctrl+C exits cleanly)
+Important: Run main.py as Administrator on Windows for full process management access.
+4.3  agent.py
+The brain of Veronica. This is the most important file. It manages the conversation with Ollama and decides which tools to call.
+How the agent loop works:
+User message arrives
+Message is sent to Ollama with a system prompt that lists all available tools and their signatures
+The model responds with either a plain text answer OR a tool call (a JSON object specifying which function to call and with what arguments)
+agent.py parses the response — if it's a tool call, it imports and runs the matching function from tools/
+The tool's output is sent back to the model as a follow-up message
+The model generates a final natural language response
+That response is returned to main.py
+Must contain:
+A TOOLS registry — a dictionary mapping tool names (strings) to actual Python functions
+A system prompt that describes each tool, its parameters, and when to use it
+A run(user_input) function that executes the full loop above
+JSON parsing logic to extract tool name and arguments from the model's response
+Error handling — if the model returns malformed JSON, fall back to treating it as a plain text response
+Model guidance: Use qwen2.5-coder:7b as default. Switch to deepseek-r1:7b when the user asks open-ended questions that need more reasoning (e.g. 'what should I delete to free up space?').
+4.4  tools/__init__.py
+Leave completely empty. Its only purpose is to tell Python that the tools/ folder is a module so imports like from tools.files import find_file work correctly.
+4.5  tools/files.py
+All file system interaction lives here. Every function must work independently — you should be able to call any of these from a Python REPL without running the agent.
+Function
+Parameters
+What it does
+find_file(filename)
+filename: str
+Walks SCAN_DIRS searching for a file whose name contains the query string. Returns a list of matching full paths. Case-insensitive.
+find_recent_file(filetype, time_hint)
+filetype: str, time_hint: str
+Finds files of a given extension (.docx, .pdf, etc.) modified within a time window. time_hint maps 'last night', 'this morning', 'yesterday', 'last week' to actual datetime ranges using os.path.getmtime().
+list_directory(path)
+path: str
+Returns the contents of a folder: file names, sizes (human-readable), file types, and last modified dates. Also shows total item count and folder size.
+find_and_open(filename_or_hint)
+filename_or_hint: str
+Combines search + open. Finds matching files, if multiple matches presents a numbered list for the user to choose, then opens the selected file using os.startfile(path).
+delete_file(path)
+path: str
+Shows the full path and file size of the file to be deleted. Prints a confirmation prompt: 'Are you sure you want to delete [filename]? (y/n)'. Only deletes on 'y'. Never deletes without confirmation.
+Implementation notes:
+Import os, os.path, datetime, and config at the top
+find_file and find_recent_file should skip hidden folders (starting with .) and system directories to avoid permission errors
+list_directory should format file sizes as KB/MB/GB automatically
+delete_file must use config.SAFE_DELETE — if False, skip confirmation (useful for testing only)
+4.6  tools/apps.py
+Handles launching applications. Keeps all app-related logic in one place.
+Function
+Parameters
+What it does
+open_app(app_name)
+app_name: str
+Looks up app_name in config.APP_MAP (case-insensitive). If found, launches it with subprocess.Popen(). If not found, attempts to launch directly by name and returns a helpful error if it fails.
+config.APP_MAP example entries to include:
+'chrome' → path to chrome.exe
+'spotify' → path to Spotify.exe
+'notepad' → notepad.exe (in PATH, no full path needed)
+'explorer' → explorer.exe
+'vscode' → path to Code.exe
+'terminal' → wt.exe (Windows Terminal)
+'task manager' → taskmgr.exe
+Add more entries to APP_MAP in config.py as you discover apps you commonly use. The agent will try to match the user's spoken app name to a key in this dictionary.
+4.7  tools/system.py
+System monitoring and management. Requires psutil. Some functions require Administrator privileges on Windows — note this in the README.
+Function
+Parameters
+What it does
+get_system_info()
+none
+Returns a snapshot of current system state: total/used/free RAM, CPU usage %, total/used/free disk space on C:, and OS info. Uses psutil throughout.
+analyze_storage(path)
+path: str
+Walks the given path and calculates the size of every file and subfolder. Returns the top 10 largest items sorted descending, with human-readable sizes. Useful for answering 'what is eating my storage?'
+get_memory_hogs()
+none
+Returns the top 10 processes sorted by RAM usage (RSS). For each: process name, PID, RAM used in MB, CPU %. Helps answer 'what is using all my memory?'
+list_processes()
+none
+Returns all running processes sorted by RAM usage. Shows name, PID, RAM (MB), CPU %. Similar to Task Manager view.
+kill_process(name_or_pid)
+name_or_pid: str or int
+Finds the process by name (partial match, case-insensitive) or PID. Shows process details and asks 'Are you sure you want to kill [name] (PID: X)? (y/n)'. Terminates on 'y' using psutil.Process.terminate(). Never kills without confirmation.
+flush_standby_memory()
+none
+Clears Windows standby/cached memory using ctypes to call EmptyWorkingSet on all accessible processes. Requires Administrator. Reports how much memory was freed before and after.
+Implementation notes:
+import psutil, os, ctypes, subprocess, config at the top
+flush_standby_memory() should check if running as admin first using ctypes.windll.shell32.IsUserAnAdmin() and print a clear error if not
+kill_process() should refuse to kill critical system processes: 'System', 'smss.exe', 'csrss.exe', 'wininit.exe', 'lsass.exe' — print an error and return if matched
+analyze_storage() should handle PermissionError silently (skip folders it can't access)
+5. Veronica's System Prompt
+This is the instruction you send to Ollama before every conversation. It tells the model who she is, what tools she has, and how to call them. Paste this exactly into agent.py as a string constant called SYSTEM_PROMPT.
+You are Veronica, an AI desktop assistant running locally on Windows 11.
+You are helpful, concise, and direct. You have access to the following tools:
+TOOLS:
+- find_file(filename) — search for a file by name across the system
+- find_recent_file(filetype, time_hint) — find files by type and when last modified
+  time_hint options: 'last night', 'this morning', 'yesterday', 'last week'
+- list_directory(path) — show contents of a folder with sizes and dates
+- find_and_open(filename_or_hint) — find and open a file
+- delete_file(path) — delete a file (always asks user to confirm first)
+- open_app(app_name) — launch an application
+- get_system_info() — show RAM, CPU, and disk usage
+- analyze_storage(path) — find what is taking the most storage space
+- get_memory_hogs() — show top processes by RAM usage
+- list_processes() — show all running processes
+- kill_process(name_or_pid) — terminate a process (always confirms first)
+- flush_standby_memory() — clear standby RAM (requires admin)
+To call a tool, respond ONLY with valid JSON in this exact format:
+{"tool": "tool_name", "args": {"param1": "value1"}}
+If no tool is needed, respond normally in plain text.
+Never explain that you are calling a tool. Just call it or answer directly.
+Always be concise. Use bullet points for lists.
+6. Recommended Build Order
+Follow this order to avoid wiring things together before they work individually.
+config.py — fill in your actual paths and APP_MAP first
+tools/system.py — start with get_system_info() and test it alone in a REPL
+tools/files.py — implement and test each function one at a time
+tools/apps.py — test open_app() with a few known apps
+agent.py — wire tools together, test tool call parsing with hardcoded JSON first
+main.py — connect the loop to agent.py and run a full end-to-end test
+7. Demo Commands for Presentation
+These are the commands to run live during your ARM Lab presentation. Each demonstrates a different capability.
+System snapshot
+Hey Veronica, what's my RAM and CPU looking like?
+Storage analysis
+What's eating the most storage on my C drive?
+Memory hogs
+What programs are using the most memory right now?
+Find a file
+Find my resume
+Recent file
+Where's that Word doc I was working on last night?
+Open a file
+Open that document for me
+Browse a folder
+What's in my Downloads folder?
+Launch an app
+Open VS Code
+Kill a process
+Kill that Chrome process using all my RAM
+Free memory
+Flush my standby memory
+Delete a file
+Delete the duplicate copy of report.pdf
+Tip: Run main.py as Administrator before the presentation so kill_process and flush_standby_memory work without errors.
+8. Future Roadmap (Post-Presentation)
+These are features to add after the Friday prototype is done.
+Voice Input
+Add speechrecognition + pyaudio
+Replace input() in main.py with a mic listener
+Veronica speaks back using pyttsx3 (offline TTS)
+Web UI / Phone Access
+Wrap agent.py in a Flask server
+Expose a /chat endpoint that accepts POST requests
+Build a simple HTML/JS chat interface
+Connect to it from your phone on the same WiFi
+More Tools
+write_file(path, content) — create and write files
+take_screenshot() — capture screen
+get_clipboard() / set_clipboard() — clipboard access
+send_notification(message) — Windows toast notification
+schedule_task(time, command) — run something later
+9. How to Use This Document with Cursor
+When you open a file in Cursor, paste the relevant section from this document directly into the chat. Be specific about which file you're implementing.
+Example Cursor Prompts
+For config.py:
+Implement config.py for the Veronica AI assistant project.
+It should contain: MODEL_PRIMARY, MODEL_SECONDARY, HOME_DIR pointing to
+C:/Users/[YourName], SCAN_DIRS as a list of common folders to search,
+APP_MAP with Chrome, Spotify, Notepad, VS Code, Windows Terminal, Explorer,
+and Task Manager, and SAFE_DELETE = True.
+For tools/system.py:
+Implement tools/system.py for the Veronica AI assistant.
+Use psutil. Implement: get_system_info(), analyze_storage(path),
+get_memory_hogs(), list_processes(), kill_process(name_or_pid),
+flush_standby_memory(). kill_process must confirm before killing and
+refuse to kill system processes: System, smss.exe, csrss.exe,
+wininit.exe, lsass.exe. flush_standby_memory must check for admin
+rights first using ctypes.
+For agent.py:
+Implement agent.py for Veronica. It connects to Ollama using the ollama
+Python package. It has a SYSTEM_PROMPT listing all tools (find_file,
+find_recent_file, list_directory, find_and_open, delete_file, open_app,
+get_system_info, analyze_storage, get_memory_hogs, list_processes,
+kill_process, flush_standby_memory). When Ollama returns JSON with 'tool'
+and 'args' keys, it calls the matching function from tools/. Otherwise
+it returns the text response. Include a run(user_input) function.
+Use qwen2.5-coder:7b as the model.
+Always test each file in isolation before wiring it into agent.py. If something breaks, isolate the failing function and fix it before moving on.
+Veronica v0.1 — ARM Lab Prototype | Built for Friday Presentation
